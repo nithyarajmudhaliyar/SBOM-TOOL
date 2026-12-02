@@ -191,11 +191,23 @@ describe('Production configuration, CORS, proxy trust, SSL pooling, health check
         },
       });
       assert.equal(crossOriginReg.status, 201);
+      assert.equal(typeof crossOriginReg.json.accessToken, 'string');
       assert.equal(crossOriginReg.headers.get('access-control-allow-origin'), 'https://app.sbom.example');
       const setCookie = crossOriginReg.setCookies[0] || '';
       assert.match(setCookie, /SameSite=None/i);
       assert.match(setCookie, /Secure/i);
       assert.match(setCookie, /HttpOnly/i);
+
+      const crossOriginRefresh = await client.request('POST', '/api/auth/refresh', {
+        headers: {
+          origin: 'https://app.sbom.example',
+          'sec-fetch-site': 'cross-site',
+          'x-forwarded-proto': 'https',
+        },
+        json: {},
+      });
+      assert.equal(crossOriginRefresh.status, 200);
+      assert.equal(typeof crossOriginRefresh.json.accessToken, 'string');
 
       // OAuth error redirect routes cleanly to configured external FRONTEND_URL
       const oauthRedir = await client.request('GET', '/api/auth/google?mode=signup');

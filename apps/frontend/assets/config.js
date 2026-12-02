@@ -1,11 +1,18 @@
 /**
- * Runtime frontend configuration for API endpoints and Google OAuth navigation.
- * Uses relative `/api/*` URLs by default for unified same-origin hosting while supporting
- * explicit cross-origin backend URLs configured via `<meta name="sbom-api-url">` or
- * `window.__SBOM_ENV__.API_BASE_URL` during static frontend deployments.
+ * Runtime frontend configuration, in-memory JWT Access Token management, automatic
+ * refresh-token exchange (`/api/auth/refresh`), and Google OAuth URL helpers.
  */
 (function () {
   'use strict';
+
+  const NO_AUTH_PATHS = new Set([
+    '/api/auth/login',
+    '/api/auth/register',
+    '/api/auth/refresh',
+    '/api/auth/google/link',
+  ]);
+  let accessToken = null;
+  let refreshPromise = null;
 
   function normalizeApiBaseUrl(rawValue) {
     if (typeof rawValue !== 'string') return '';
@@ -44,17 +51,95 @@
     return base ? `${base}${cleanPath}` : cleanPath;
   }
 
-  function apiFetch(apiPath, options = {}) {
-    return fetch(apiUrl(apiPath), {
+  function setAccessToken(token) {
+    accessToken = typeof token === 'string' && token.trim() ? token.trim() : null;
+  }
+
+  function clearAccessToken() {
+    accessToken = null;
+  }
+
+  function getAccessToken() {
+    return accessToken;
+  }
+
+  async function refreshAccessToken() {
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      try {
+        const res = await fetch(apiUrl('/api/auth/refresh'), {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        if (!res.ok) {
+          accessToken = null;
+          return null;
+        }
+        const data = await res.json().catch(() => null);
+        accessToken = typeof data?.accessToken === 'string' ? data.accessToken : null;
+        return accessToken;
+      } catch {
+        accessToken = null;
+        return null;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+    return refreshPromise;
+  }
+
+  async function ensureAccessToken() {
+    return accessToken || (await refreshAccessToken());
+  }
+
+  async function apiFetch(apiPath, options = {}) {
+    const cleanPath = String(apiPath || '').startsWith('/') ? String(apiPath) : `/${String(apiPath || '')}`;
+    const basePath = cleanPath.split('?')[0];
+    const skipAuth = options.skipAuth === true || NO_AUTH_PATHS.has(basePath);
+    const { skipAuth: _omitA, skipAuthRetry, ...fetchOptions } = options;
+
+    const buildHeaders = (tokenOverride) => {
+      const headers = new Headers(fetchOptions.headers || {});
+      const tokenToUse = tokenOverride !== undefined ? tokenOverride : accessToken;
+      if (!skipAuth && tokenToUse && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${tokenToUse}`);
+      }
+      return headers;
+    };
+
+    const res = await fetch(apiUrl(cleanPath), {
       credentials: 'include',
       cache: 'no-store',
-      ...options,
+      ...fetchOptions,
+      headers: buildHeaders(),
     });
+
+    if (res.status === 401 && !skipAuth && !skipAuthRetry && basePath !== '/api/auth/logout') {
+      const nextToken = await refreshAccessToken();
+      if (nextToken) {
+        return fetch(apiUrl(cleanPath), {
+          credentials: 'include',
+          cache: 'no-store',
+          ...fetchOptions,
+          headers: buildHeaders(nextToken),
+        });
+      }
+    }
+
+    return res;
   }
 
   window.AgenticConfig = {
     getApiBaseUrl,
     apiUrl,
     apiFetch,
+    setAccessToken,
+    clearAccessToken,
+    getAccessToken,
+    refreshAccessToken,
+    ensureAccessToken,
   };
 })();

@@ -92,13 +92,14 @@
   let skyController = null;
 
   const resolveApiUrl = (apiPath) => (window.AgenticConfig ? window.AgenticConfig.apiUrl(apiPath) : apiPath);
+  const apiFetch = (apiPath, options = {}) => (
+    window.AgenticConfig
+      ? window.AgenticConfig.apiFetch(apiPath, options)
+      : fetch(apiPath, { credentials: 'include', cache: 'no-store', ...options })
+  );
 
   async function apiJson(url, options = {}) {
-    const res = await fetch(resolveApiUrl(url), {
-      credentials: 'include',
-      cache: 'no-store',
-      ...options,
-    });
+    const res = await apiFetch(url, options);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data.error || `Request failed (${res.status})`);
@@ -111,11 +112,9 @@
 
   async function verifyAuthenticatedUser() {
     try {
-      const res = await fetch(resolveApiUrl('/api/auth/me'), {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-      });
+      const token = await window.AgenticConfig?.ensureAccessToken?.();
+      if (!token) return null;
+      const res = await apiFetch('/api/auth/me', { method: 'GET' });
       if (!res.ok) return null;
       const data = await res.json().catch(() => null);
       if (data && data.authenticated && data.user && data.user.email) {
@@ -340,13 +339,11 @@
     const doSignOut = async () => {
       stopPolling();
       try {
-        await fetch(resolveApiUrl('/api/auth/logout'), {
-          method: 'POST',
-          credentials: 'include',
-        });
+        await apiFetch('/api/auth/logout', { method: 'POST' });
       } catch {
         // redirect even if logout network call fails
       }
+      window.AgenticConfig?.clearAccessToken?.();
       window.location.href = 'login.html?mode=signin';
     };
 
@@ -605,6 +602,9 @@
           body: JSON.stringify({ currentPassword, newPassword, confirmNewPassword }),
         });
 
+        if (res.accessToken) {
+          window.AgenticConfig?.setAccessToken?.(res.accessToken);
+        }
         if (res.user) {
           state.session = { ...state.session, ...res.user };
           syncHeaderUser();
@@ -655,6 +655,9 @@
           body: JSON.stringify({ newPassword, confirmNewPassword }),
         });
 
+        if (res.accessToken) {
+          window.AgenticConfig?.setAccessToken?.(res.accessToken);
+        }
         if (res.user) {
           state.session = { ...state.session, ...res.user };
           syncHeaderUser();
@@ -1327,11 +1330,14 @@
     `).join('');
   }
 
-  function uploadFormDataWithProgress(url, formData, onProgress) {
-    return new Promise((resolve, reject) => {
+  async function uploadFormDataWithProgress(url, formData, onProgress) {
+    const sendAttempt = (token) => new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', resolveApiUrl(url), true);
       xhr.withCredentials = true;
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
 
       if (xhr.upload && typeof onProgress === 'function') {
         xhr.upload.addEventListener('progress', (e) => {
@@ -1370,6 +1376,19 @@
 
       xhr.send(formData);
     });
+
+    const token = await window.AgenticConfig?.ensureAccessToken?.();
+    try {
+      return await sendAttempt(token);
+    } catch (err) {
+      if (err?.status === 401 && window.AgenticConfig?.refreshAccessToken) {
+        const nextToken = await window.AgenticConfig.refreshAccessToken();
+        if (nextToken) {
+          return await sendAttempt(nextToken);
+        }
+      }
+      throw err;
+    }
   }
 
   async function collectDroppedDataTransferFiles(dataTransfer) {
@@ -2685,10 +2704,8 @@
 
   async function downloadScanArtifact(scan, artifact) {
     try {
-      const res = await fetch(resolveApiUrl(`/api/scans/${scan.id}/download/${encodeURIComponent(artifact)}`), {
+      const res = await apiFetch(`/api/scans/${scan.id}/download/${encodeURIComponent(artifact)}`, {
         method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
       });
 
       if (!res.ok) {

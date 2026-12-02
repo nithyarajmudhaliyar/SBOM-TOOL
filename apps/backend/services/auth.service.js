@@ -94,11 +94,12 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
     }
 
     const user = toSafeUser(createdRow, { reauthVerified: false });
-    const { rawToken, session } = await sessionService.createSession(user.id, {
+    const authPayload = await sessionService.createSession(user.id, {
       authMethod: 'password',
+      tokenVersion: Number(createdRow.token_version ?? 1),
     });
 
-    return { user, rawToken, session };
+    return { user, ...authPayload };
   }
 
   /**
@@ -116,11 +117,12 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
     }
 
     const user = toSafeUser(row, { reauthVerified: false });
-    const { rawToken, session } = await sessionService.createSession(user.id, {
+    const authPayload = await sessionService.createSession(user.id, {
       authMethod: 'password',
+      tokenVersion: Number(row.token_version ?? 1),
     });
 
-    return { user, rawToken, session };
+    return { user, ...authPayload };
   }
 
   /**
@@ -243,17 +245,18 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
         profileImage: profile.profileImage,
         updatedAt: now,
       });
-      const user = toSafeUser(syncedRow || existingByGoogle, { reauthVerified: true });
-      const { rawToken, session } = await sessionService.createSession(user.id, {
+      const targetRow = syncedRow || existingByGoogle;
+      const user = toSafeUser(targetRow, { reauthVerified: true });
+      const authPayload = await sessionService.createSession(user.id, {
         authMethod: 'google',
         reauthExpiresAt,
+        tokenVersion: Number(targetRow.token_version ?? 1),
       });
       return {
         status: 'authenticated',
         created: false,
         user,
-        rawToken,
-        session,
+        ...authPayload,
       };
     }
 
@@ -317,17 +320,17 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
     }
 
     const user = toSafeUser(createdRow, { reauthVerified: true });
-    const { rawToken, session } = await sessionService.createSession(user.id, {
+    const authPayload = await sessionService.createSession(user.id, {
       authMethod: 'google',
       reauthExpiresAt,
+      tokenVersion: Number(createdRow.token_version ?? 1),
     });
 
     return {
       status: 'authenticated',
       created: true,
       user,
-      rawToken,
-      session,
+      ...authPayload,
     };
   }
 
@@ -408,12 +411,13 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
     });
 
     const user = toSafeUser(linkedRow, { reauthVerified: true });
-    const { rawToken, session } = await sessionService.createSession(user.id, {
+    const authPayload = await sessionService.createSession(user.id, {
       authMethod: 'google',
       reauthExpiresAt,
+      tokenVersion: Number(linkedRow.token_version ?? 1),
     });
 
-    return { user, rawToken, session };
+    return { user, ...authPayload };
   }
 
   /**
@@ -463,9 +467,19 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
       return { updatedUser, revokedCount };
     });
 
+    const tokenPayload = currentSessionId
+      ? sessionService.issueAccessToken({
+          userId,
+          sessionId: currentSessionId,
+          tokenVersion: Number(result.updatedUser.token_version ?? 1),
+          authMethod: 'password',
+        })
+      : { accessToken: null, expiresIn: 0 };
+
     return {
       user: toSafeUser(result.updatedUser),
       revokedOtherSessions: result.revokedCount,
+      ...tokenPayload,
     };
   }
 
@@ -518,10 +532,29 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
       return { updatedUser, revokedCount };
     });
 
+    const tokenPayload = sessionService.issueAccessToken({
+      userId,
+      sessionId: currentSession.id,
+      tokenVersion: Number(result.updatedUser.token_version ?? 1),
+      authMethod: currentSession.authMethod || 'google',
+    });
+
     return {
       user: toSafeUser(result.updatedUser, { reauthVerified: false }),
       revokedOtherSessions: result.revokedCount,
+      ...tokenPayload,
     };
+  }
+
+  /**
+   * Rotates a valid HTTP-only refresh token and mints a fresh JWT Access Token.
+   */
+  async function refreshAuthSession(rawRefreshToken) {
+    const refreshed = await sessionService.refreshAccessToken(rawRefreshToken);
+    if (!refreshed) {
+      throw new HttpError(401, 'Refresh token is missing, invalid, or expired.', 'REFRESH_TOKEN_INVALID');
+    }
+    return refreshed;
   }
 
   /**
@@ -540,6 +573,7 @@ export function createAuthService({ pool, sessionService, googleOAuthClient = nu
     linkGoogleAccount,
     changePassword,
     setPasswordForGoogleUser,
+    refreshAuthSession,
     getUserById,
     toSafeUser,
   };

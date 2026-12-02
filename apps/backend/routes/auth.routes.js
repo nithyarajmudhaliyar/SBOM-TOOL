@@ -18,7 +18,8 @@ export function createAuthRoutes({ authController, requireAuth, attachAuth, auth
   router.get('/providers', authController.providersConfig);
   router.post('/register', limitMiddleware, authController.register);
   router.post('/login', limitMiddleware, authController.login);
-  router.post('/logout', authController.logout);
+  router.post('/refresh', limitMiddleware, authController.refresh);
+  router.post('/logout', optionalAuth, authController.logout);
   router.get('/me', requireAuth, authController.me);
 
   router.get('/google', limitMiddleware, optionalAuth, authController.startGoogleAuth);

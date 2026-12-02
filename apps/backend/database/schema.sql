@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
   profile_image TEXT,
   auth_provider VARCHAR(32) NOT NULL DEFAULT 'local',
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  token_version INTEGER NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );

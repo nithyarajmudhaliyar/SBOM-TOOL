@@ -62,26 +62,46 @@ export function createAuthController({ authService, sessionService, config }) {
     });
   }
 
-  async function register(req, res) {
-    const { user, rawToken } = await authService.registerUser(req.body);
+  function sendAuthTokens(res, req, statusCode, { user, rawToken, accessToken, expiresIn, message }) {
     setSessionCookie(res, rawToken, config, req);
-
-    return res.status(201).json({
+    return res.status(statusCode).json({
       success: true,
-      message: 'Registration successful',
+      ...(message ? { message } : {}),
+      accessToken,
+      expiresIn,
       user,
     });
   }
 
-  async function login(req, res) {
-    const { user, rawToken } = await authService.loginUser(req.body);
-    setSessionCookie(res, rawToken, config, req);
+  async function register(req, res) {
+    const auth = await authService.registerUser(req.body);
+    return sendAuthTokens(res, req, 201, { ...auth, message: 'Registration successful' });
+  }
 
-    return res.status(200).json({
-      success: true,
-      message: 'Login successful',
-      user,
-    });
+  async function login(req, res) {
+    const auth = await authService.loginUser(req.body);
+    return sendAuthTokens(res, req, 200, { ...auth, message: 'Login successful' });
+  }
+
+  async function refresh(req, res) {
+    const cookies = parseCookies(req.headers.cookie);
+    const refreshToken = cookies[config.cookieName];
+    if (!refreshToken) {
+      clearSessionCookie(res, config, req);
+      return res.status(401).json({
+        success: false,
+        error: 'Refresh token is missing.',
+        code: 'REFRESH_TOKEN_MISSING',
+      });
+    }
+
+    try {
+      const refreshed = await authService.refreshAuthSession(refreshToken);
+      return sendAuthTokens(res, req, 200, { ...refreshed, message: 'Token refreshed' });
+    } catch (err) {
+      clearSessionCookie(res, config, req);
+      throw err;
+    }
   }
 
   async function logout(req, res) {
@@ -89,6 +109,8 @@ export function createAuthController({ authService, sessionService, config }) {
     const token = cookies[config.cookieName];
     if (token) {
       await sessionService.deleteSessionByToken(token);
+    } else if (req.session?.id) {
+      await sessionService.deleteSessionById(req.session.id);
     }
 
     clearSessionCookie(res, config, req);
@@ -178,6 +200,8 @@ export function createAuthController({ authService, sessionService, config }) {
       if (prefersJson(req)) {
         return res.status(outcome.created ? 201 : 200).json({
           success: true,
+          accessToken: outcome.accessToken,
+          expiresIn: outcome.expiresIn,
           user: outcome.user,
         });
       }
@@ -227,18 +251,15 @@ export function createAuthController({ authService, sessionService, config }) {
     }
 
     const password = req.body && typeof req.body === 'object' ? req.body.password : undefined;
-    const { user, rawToken } = await authService.linkGoogleAccount({
+    const auth = await authService.linkGoogleAccount({
       linkPayload,
       password,
     });
 
     clearNamedCookie(res, OAUTH_LINK_COOKIE, config, req);
-    setSessionCookie(res, rawToken, config, req);
-
-    return res.status(200).json({
-      success: true,
+    return sendAuthTokens(res, req, 200, {
+      ...auth,
       message: 'Google account verified and linked successfully.',
-      user,
     });
   }
 
@@ -253,6 +274,8 @@ export function createAuthController({ authService, sessionService, config }) {
       success: true,
       message: 'Password updated successfully.',
       revokedOtherSessions: result.revokedOtherSessions,
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
       user: result.user,
     });
   }
@@ -268,6 +291,8 @@ export function createAuthController({ authService, sessionService, config }) {
       success: true,
       message: 'Password created successfully. You can now sign in with either Google or your password.',
       revokedOtherSessions: result.revokedOtherSessions,
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
       user: result.user,
     });
   }
@@ -276,6 +301,7 @@ export function createAuthController({ authService, sessionService, config }) {
     providersConfig,
     register,
     login,
+    refresh,
     logout,
     me,
     startGoogleAuth,

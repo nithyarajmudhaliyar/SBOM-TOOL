@@ -74,7 +74,7 @@ describe('PostgreSQL database, schema migrations, and repositories', () => {
     );
     assert.deepEqual(
       rows.map((r) => r.version),
-      ['001', '002', '003', '004']
+      ['001', '002', '003', '004', '005']
     );
 
     const tmpMigrations = fs.mkdtempSync(path.join(os.tmpdir(), 'sbom-mig-bad-'));
@@ -87,7 +87,7 @@ describe('PostgreSQL database, schema migrations, and repositories', () => {
       const { rows: afterFailed } = await pool.query(
         'SELECT version FROM schema_migrations ORDER BY version ASC'
       );
-      assert.deepEqual(afterFailed.map((r) => r.version), ['001', '002', '003', '004']);
+      assert.deepEqual(afterFailed.map((r) => r.version), ['001', '002', '003', '004', '005']);
     } finally {
       fs.rmSync(tmpMigrations, { recursive: true, force: true });
     }
@@ -126,7 +126,7 @@ describe('PostgreSQL database, schema migrations, and repositories', () => {
     );
   });
 
-  it('stores HMAC-hashed sessions in PostgreSQL, verifies expiry, and deletes cleanly', async () => {
+  it('issues 15m JWT access tokens, stores hashed refresh tokens, rotates on refresh, and revokes cleanly', async () => {
     const userRepo = createUserRepository(pool);
     const userId = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -145,11 +145,16 @@ describe('PostgreSQL database, schema migrations, and repositories', () => {
       sessionTtlMs: 60_000,
     });
 
-    const { rawToken } = await sessionService.createSession(userId);
-    const verified = await sessionService.verifySessionToken(rawToken);
-    assert.equal(verified.user.id, userId);
-    assert.equal(verified.user.email, 'session@example.com');
+    const { rawToken, accessToken, expiresIn } = await sessionService.createSession(userId);
+    assert.equal(expiresIn, 900);
+    assert.equal(accessToken.split('.').length, 3);
 
+    const claims = sessionService.verifyAccessToken(accessToken);
+    assert.equal(claims.sub, userId);
+    const activeAuth = await sessionService.validateAccessSession(claims);
+    assert.equal(activeAuth.user.email, 'session@example.com');
+
+    // Only hashed refresh token exists in PostgreSQL
     const { rows: storedRows } = await pool.query(
       'SELECT token_hash FROM sessions WHERE user_id = $1',
       [userId]
@@ -157,13 +162,26 @@ describe('PostgreSQL database, schema migrations, and repositories', () => {
     assert.equal(storedRows.length, 1);
     assert.notEqual(storedRows[0].token_hash, rawToken);
 
+    assert.equal(sessionService.verifyAccessToken(`${accessToken}tamper`), null);
     assert.equal(await sessionService.verifySessionToken(`${rawToken}tamper`), null);
 
-    await sessionService.deleteSessionByToken(rawToken);
-    assert.equal(await sessionService.verifySessionToken(rawToken), null);
+    // Refresh rotates refresh token hash and invalidates old refresh token
+    const refreshed = await sessionService.refreshAccessToken(rawToken);
+    assert.ok(refreshed?.accessToken);
+    assert.notEqual(refreshed.rawToken, rawToken);
+    assert.equal(await sessionService.refreshAccessToken(rawToken), null);
 
-    const { rawToken: expiredToken } = await sessionService.createSession(userId, -5000);
-    assert.equal(await sessionService.verifySessionToken(expiredToken), null);
+    // Logout deletes session and invalidates prior access JWT
+    await sessionService.deleteSessionByToken(refreshed.rawToken);
+    assert.equal(await sessionService.verifySessionToken(refreshed.rawToken), null);
+    assert.equal(await sessionService.validateAccessSession(claims), null);
+
+    const { rawToken: expiredRefresh, accessToken: expiredJwt } = await sessionService.createSession(userId, {
+      customTtlMs: -5000,
+      customAccessTtlMs: -5000,
+    });
+    assert.equal(sessionService.verifyAccessToken(expiredJwt), null);
+    assert.equal(await sessionService.verifySessionToken(expiredRefresh), null);
   });
 
   it('persists projects, scans, and JSONB scan_results with constraints and cascade delete', async () => {

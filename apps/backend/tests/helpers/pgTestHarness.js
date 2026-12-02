@@ -302,6 +302,7 @@ export function buildRawMultipartBody(parts) {
  */
 export function createHttpTestClient(baseUrl) {
   const cookies = new Map();
+  let accessToken = null;
 
   function captureCookies(response) {
     const rawCookies = response.headers.getSetCookie
@@ -339,6 +340,9 @@ export function createHttpTestClient(baseUrl) {
     if (cookieVal && !headers.has('cookie') && !options.skipCookies) {
       headers.set('cookie', cookieVal);
     }
+    if (accessToken && !headers.has('authorization') && !options.skipAuth) {
+      headers.set('authorization', `Bearer ${accessToken}`);
+    }
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase()) && !options.omitOrigin) {
       if (!headers.has('origin')) {
@@ -368,6 +372,12 @@ export function createHttpTestClient(baseUrl) {
       json = text ? JSON.parse(text) : null;
     } catch {
       json = null;
+    }
+
+    if (res.ok && json && typeof json.accessToken === 'string') {
+      accessToken = json.accessToken;
+    } else if (res.ok && urlPath === '/api/auth/logout') {
+      accessToken = null;
     }
 
     return {
@@ -452,6 +462,12 @@ export function createHttpTestClient(baseUrl) {
     },
     setCookie(name, value) {
       cookies.set(name, value);
+    },
+    getAccessToken() {
+      return accessToken;
+    },
+    setAccessToken(token) {
+      accessToken = token;
     },
   };
 }

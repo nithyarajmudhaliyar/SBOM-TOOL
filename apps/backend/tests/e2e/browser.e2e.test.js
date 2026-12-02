@@ -535,9 +535,9 @@ describe('Playwright Browser End-to-End Tests (Auth, OAuth, Passwords, Projects,
 
       // Capture exact IDs of completed scans before triggering error scans
       const completedScans = await page.evaluate(async () => {
-        const pRes = await fetch('/api/projects');
+        const pRes = await window.AgenticConfig.apiFetch('/api/projects');
         const pJson = await pRes.json();
-        const sRes = await fetch(`/api/projects/${pJson.projects[0].id}/scans?limit=10`);
+        const sRes = await window.AgenticConfig.apiFetch(`/api/projects/${pJson.projects[0].id}/scans?limit=10`);
         const sJson = await sRes.json();
         return sJson.scans.filter((s) => s.status === 'completed');
       });
@@ -581,9 +581,9 @@ describe('Playwright Browser End-to-End Tests (Auth, OAuth, Passwords, Projects,
         { timeout: 15000 }
       );
       const scan3Id = await page.evaluate(async () => {
-        const pRes = await fetch('/api/projects');
+        const pRes = await window.AgenticConfig.apiFetch('/api/projects');
         const pJson = await pRes.json();
-        const sRes = await fetch(`/api/projects/${pJson.projects[0].id}/scans?limit=10`);
+        const sRes = await window.AgenticConfig.apiFetch(`/api/projects/${pJson.projects[0].id}/scans?limit=10`);
         const sJson = await sRes.json();
         return sJson.scans[0].id;
       });
@@ -676,14 +676,14 @@ describe('Playwright Browser End-to-End Tests (Auth, OAuth, Passwords, Projects,
       const secChecks = await page.evaluate(async (pid) => {
         const fdSensitive = new FormData();
         fdSensitive.append('files', new Blob(['SECRET=123']), '.env');
-        const resEnv = await fetch(`/api/projects/${pid}/scans`, { method: 'POST', body: fdSensitive });
+        const resEnv = await window.AgenticConfig.apiFetch(`/api/projects/${pid}/scans`, { method: 'POST', body: fdSensitive });
 
         const fdBig = new FormData();
         fdBig.append('files', new Blob([new Uint8Array(1024 * 1024 + 128)]), 'package.json');
-        const resBig = await fetch(`/api/projects/${pid}/scans`, { method: 'POST', body: fdBig });
+        const resBig = await window.AgenticConfig.apiFetch(`/api/projects/${pid}/scans`, { method: 'POST', body: fdBig });
 
         return { envStatus: resEnv.status, bigStatus: resBig.status };
-      }, (await page.evaluate(async () => (await (await fetch('/api/projects')).json()).projects[0].id)));
+      }, (await page.evaluate(async () => (await (await window.AgenticConfig.apiFetch('/api/projects')).json()).projects[0].id)));
       assert.equal(secChecks.envStatus, 422);
       assert.equal(secChecks.bigStatus, 413);
 

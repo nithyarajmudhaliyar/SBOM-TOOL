@@ -261,6 +261,28 @@ export function loadConfig(overrides = {}) {
     throw new Error('SESSION_SECRET must be at least 16 characters in non-production environments.');
   }
 
+  let jwtSecret = overrides.jwtSecret ?? process.env.JWT_SECRET ?? '';
+  jwtSecret = typeof jwtSecret === 'string' ? jwtSecret.trim() : '';
+  if (jwtSecret) {
+    if (WEAK_PLACEHOLDERS.has(jwtSecret.toLowerCase())) {
+      throw new Error('JWT_SECRET uses an insecure example placeholder. Replace it with a strong random secret.');
+    }
+    const minJwtLen = isProduction ? 32 : 16;
+    if (jwtSecret.length < minJwtLen) {
+      throw new Error(`JWT_SECRET must be at least ${minJwtLen} characters.`);
+    }
+  } else {
+    jwtSecret = sessionSecret;
+  }
+
+  const accessTokenTtlMinutes = parsePositiveInt(
+    overrides.accessTokenTtlMinutes ?? process.env.ACCESS_TOKEN_TTL_MINUTES,
+    'ACCESS_TOKEN_TTL_MINUTES',
+    1,
+    1440,
+    15
+  );
+
   const maxUploadSizeMb = parsePositiveInt(
     overrides.maxUploadSizeMb ?? process.env.MAX_UPLOAD_SIZE_MB,
     'MAX_UPLOAD_SIZE_MB',
@@ -358,6 +380,9 @@ export function loadConfig(overrides = {}) {
     dbConnectionTimeoutMs,
     dbIdleTimeoutMs,
     sessionSecret,
+    jwtSecret,
+    accessTokenTtlMinutes,
+    accessTokenTtlMs: accessTokenTtlMinutes * 60 * 1000,
     sessionTtlHours,
     sessionTtlMs: Math.round(sessionTtlHours * 60 * 60 * 1000),
     maxUploadSizeMb,
@@ -371,7 +396,7 @@ export function loadConfig(overrides = {}) {
     frontendUrl,
     corsAllowedOrigins: Object.freeze(corsAllowedOrigins),
     trustedOrigins: Object.freeze(trustedOrigins),
-    cookieName: 'sbom_session',
+    cookieName: 'sbom_refresh',
     cookieSecure: Boolean(cookieSecure),
     cookieSameSite,
     googleClientId: googleClientId || null,

@@ -287,6 +287,7 @@
           showAuthNotice(data.error || 'Failed to verify password for Google linking.');
           return;
         }
+        window.AgenticConfig?.setAccessToken?.(data.accessToken);
         showAuthNotice('Google account verified and linked! Opening dashboard...', true);
         window.setTimeout(() => {
           window.location.href = 'dashboard.html';
@@ -359,6 +360,7 @@
           return;
         }
 
+        window.AgenticConfig?.setAccessToken?.(data.accessToken);
         showAuthNotice('Registration successful! Opening dashboard...', true);
         window.setTimeout(() => {
           window.location.href = 'dashboard.html';
@@ -401,6 +403,7 @@
           return;
         }
 
+        window.AgenticConfig?.setAccessToken?.(data.accessToken);
         window.location.href = 'dashboard.html';
       } catch {
         showAuthNotice('Unable to reach authentication server. Please try again.');
@@ -452,16 +455,19 @@
         });
       });
 
-      // Check existing authenticated session
+      // Check existing authenticated session via HTTP-only refresh token -> JWT access token
       try {
-        const res = await apiFetch('/api/auth/me', {
-          method: 'GET',
-        });
-        if (res.ok) {
-          const data = await res.json().catch(() => null);
-          if (data && data.authenticated) {
-            window.location.replace('dashboard.html');
-            return;
+        const token = await window.AgenticConfig?.ensureAccessToken?.();
+        if (token) {
+          const res = await apiFetch('/api/auth/me', {
+            method: 'GET',
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data && data.authenticated) {
+              window.location.replace('dashboard.html');
+              return;
+            }
           }
         }
       } catch {

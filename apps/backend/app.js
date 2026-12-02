@@ -61,7 +61,9 @@ export function createApp({
   const sessionService = createSessionService({
     pool,
     sessionSecret: config.sessionSecret,
+    jwtSecret: config.jwtSecret,
     sessionTtlMs: config.sessionTtlMs,
+    accessTokenTtlMs: config.accessTokenTtlMs,
   });
   const authService = createAuthService({
     pool,

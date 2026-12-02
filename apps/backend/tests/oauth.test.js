@@ -238,6 +238,7 @@ describe('Google OAuth 2.0 / OIDC authentication & secure account linking (Postg
 
     assert.equal(cb.status, 201);
     assert.equal(cb.json.success, true);
+    assert.equal(typeof cb.json.accessToken, 'string');
     assert.equal(cb.json.user.email, 'alice.google@example.com');
     assert.equal(cb.json.user.authProvider, 'google');
     assert.equal(cb.json.user.hasPassword, false);

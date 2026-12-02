@@ -1,47 +1,51 @@
 import { clearSessionCookie, parseCookies } from '../utils/cookies.js';
 
+function extractBearerToken(req) {
+  const header = req.headers?.authorization;
+  if (typeof header !== 'string') return null;
+  const match = header.match(/^Bearer\s+(\S+)$/i);
+  return match ? match[1].trim() : null;
+}
+
 /**
- * Builds authentication middlewares for verifying async PostgreSQL session cookies.
- *
- * @param {object} deps
- * @param {ReturnType<import('../services/session.service.js').createSessionService>} deps.sessionService
- * @param {object} deps.config
+ * Builds authentication middlewares verifying HS256 JWT access tokens (`Authorization: Bearer`)
+ * and validating active refresh-session/token_version revocation against PostgreSQL.
  */
 export function createAuthMiddleware({ sessionService, config }) {
+  async function resolveJwtAuth(bearerToken) {
+    if (!bearerToken) return null;
+    const claims = sessionService.verifyAccessToken(bearerToken);
+    if (!claims) return null;
+    return await sessionService.validateAccessSession(claims);
+  }
+
   /**
-   * Optionally resolves session user when a valid cookie is present.
+   * Optionally resolves `req.user` / `req.session` from Bearer JWT (or refresh cookie for browser OAuth redirects).
    */
   async function attachAuth(req, _res, next) {
-    const cookies = parseCookies(req.headers.cookie);
-    const token = cookies[config.cookieName];
+    const bearerToken = extractBearerToken(req);
+    let verified = await resolveJwtAuth(bearerToken);
 
-    if (!token) {
-      req.user = null;
-      req.session = null;
-      return next();
+    if (!verified && !bearerToken) {
+      const cookies = parseCookies(req.headers.cookie);
+      const refreshToken = cookies[config.cookieName];
+      if (refreshToken) {
+        verified = await sessionService.verifySessionToken(refreshToken);
+      }
     }
 
-    const verified = await sessionService.verifySessionToken(token);
-    if (!verified) {
-      req.user = null;
-      req.session = null;
-      return next();
-    }
-
-    req.user = verified.user;
-    req.session = verified.session;
-    req.sessionToken = token;
+    req.user = verified?.user || null;
+    req.session = verified?.session || null;
+    req.accessToken = verified ? bearerToken : null;
     return next();
   }
 
   /**
-   * Protects endpoints by requiring a valid, non-expired server session.
+   * Protects endpoints by requiring a valid, unrevoked JWT Access Token (`Authorization: Bearer <jwt>`).
    */
   async function requireAuth(req, res, next) {
-    const cookies = parseCookies(req.headers.cookie);
-    const token = cookies[config.cookieName];
-
-    if (!token) {
+    const bearerToken = extractBearerToken(req);
+    if (!bearerToken) {
       return res.status(401).json({
         success: false,
         authenticated: false,
@@ -50,20 +54,19 @@ export function createAuthMiddleware({ sessionService, config }) {
       });
     }
 
-    const verified = await sessionService.verifySessionToken(token);
+    const verified = await resolveJwtAuth(bearerToken);
     if (!verified) {
-      clearSessionCookie(res, config, req);
       return res.status(401).json({
         success: false,
         authenticated: false,
-        error: 'Session is invalid or has expired.',
+        error: 'Access token is invalid or has expired.',
         code: 'SESSION_EXPIRED',
       });
     }
 
     req.user = verified.user;
     req.session = verified.session;
-    req.sessionToken = token;
+    req.accessToken = bearerToken;
     return next();
   }
 

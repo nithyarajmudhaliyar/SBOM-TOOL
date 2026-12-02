@@ -4,12 +4,15 @@
  *
  * @param {import('pg').Pool | import('pg').PoolClient} db
  */
+const USER_SAFE_COLS = `id, name, email, (password_hash IS NOT NULL) AS has_password, google_id, profile_image, auth_provider, email_verified, token_version, created_at, updated_at`;
+const USER_CRED_COLS = `id, name, email, password_hash, google_id, profile_image, auth_provider, email_verified, token_version, created_at, updated_at`;
+
 export function createUserRepository(db) {
   if (!db) throw new Error('PostgreSQL pool or client is required for user repository.');
 
   async function findByEmail(email) {
     const { rows } = await db.query(
-      `SELECT id, name, email, password_hash, google_id, profile_image, auth_provider, email_verified, created_at, updated_at
+      `SELECT ${USER_CRED_COLS}
        FROM users
        WHERE LOWER(email) = LOWER($1)
        LIMIT 1`,
@@ -20,7 +23,7 @@ export function createUserRepository(db) {
 
   async function findByGoogleId(googleId) {
     const { rows } = await db.query(
-      `SELECT id, name, email, password_hash, google_id, profile_image, auth_provider, email_verified, created_at, updated_at
+      `SELECT ${USER_CRED_COLS}
        FROM users
        WHERE google_id = $1
        LIMIT 1`,
@@ -31,17 +34,7 @@ export function createUserRepository(db) {
 
   async function findById(id) {
     const { rows } = await db.query(
-      `SELECT
-         id,
-         name,
-         email,
-         (password_hash IS NOT NULL) AS has_password,
-         google_id,
-         profile_image,
-         auth_provider,
-         email_verified,
-         created_at,
-         updated_at
+      `SELECT ${USER_SAFE_COLS}
        FROM users
        WHERE id = $1
        LIMIT 1`,
@@ -52,7 +45,7 @@ export function createUserRepository(db) {
 
   async function findByIdWithCredentials(id) {
     const { rows } = await db.query(
-      `SELECT id, name, email, password_hash, google_id, profile_image, auth_provider, email_verified, created_at, updated_at
+      `SELECT ${USER_CRED_COLS}
        FROM users
        WHERE id = $1
        LIMIT 1`,
@@ -78,17 +71,7 @@ export function createUserRepository(db) {
          id, name, email, password_hash, google_id, profile_image, auth_provider, email_verified, created_at, updated_at
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING
-         id,
-         name,
-         email,
-         (password_hash IS NOT NULL) AS has_password,
-         google_id,
-         profile_image,
-         auth_provider,
-         email_verified,
-         created_at,
-         updated_at`,
+       RETURNING ${USER_SAFE_COLS}`,
       [id, name, email, passwordHash, googleId, profileImage, authProvider, emailVerified, createdAt, updatedAt]
     );
     return rows[0];
@@ -103,17 +86,7 @@ export function createUserRepository(db) {
            email_verified = TRUE,
            updated_at = $5
        WHERE id = $1
-       RETURNING
-         id,
-         name,
-         email,
-         (password_hash IS NOT NULL) AS has_password,
-         google_id,
-         profile_image,
-         auth_provider,
-         email_verified,
-         created_at,
-         updated_at`,
+       RETURNING ${USER_SAFE_COLS}`,
       [userId, googleId, profileImage, authProvider, updatedAt]
     );
     return rows[0] || null;
@@ -126,17 +99,7 @@ export function createUserRepository(db) {
            email_verified = TRUE,
            updated_at = $3
        WHERE id = $1
-       RETURNING
-         id,
-         name,
-         email,
-         (password_hash IS NOT NULL) AS has_password,
-         google_id,
-         profile_image,
-         auth_provider,
-         email_verified,
-         created_at,
-         updated_at`,
+       RETURNING ${USER_SAFE_COLS}`,
       [userId, profileImage, updatedAt]
     );
     return rows[0] || null;
@@ -147,19 +110,10 @@ export function createUserRepository(db) {
       `UPDATE users
        SET password_hash = $2,
            auth_provider = $3,
+           token_version = token_version + 1,
            updated_at = $4
        WHERE id = $1
-       RETURNING
-         id,
-         name,
-         email,
-         (password_hash IS NOT NULL) AS has_password,
-         google_id,
-         profile_image,
-         auth_provider,
-         email_verified,
-         created_at,
-         updated_at`,
+       RETURNING ${USER_SAFE_COLS}`,
       [userId, passwordHash, authProvider, updatedAt]
     );
     return rows[0] || null;

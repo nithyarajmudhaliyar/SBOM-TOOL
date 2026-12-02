@@ -1,6 +1,27 @@
+const SESSION_USER_JOIN_SELECT = `SELECT
+  s.id AS session_id,
+  s.user_id AS user_id,
+  s.auth_method AS auth_method,
+  s.reauth_expires_at AS reauth_expires_at,
+  s.expires_at AS expires_at,
+  s.created_at AS session_created_at,
+  u.id AS id,
+  u.name AS name,
+  u.email AS email,
+  (u.password_hash IS NOT NULL) AS has_password,
+  u.google_id AS google_id,
+  u.profile_image AS profile_image,
+  u.auth_provider AS auth_provider,
+  u.email_verified AS email_verified,
+  u.token_version AS token_version,
+  u.created_at AS user_created_at,
+  u.updated_at AS user_updated_at
+FROM sessions s
+INNER JOIN users u ON u.id = s.user_id`;
+
 /**
- * PostgreSQL repository for server-managed opaque sessions.
- * Accepts either a pg.Pool or pg.PoolClient so session revocation participates in transactions.
+ * PostgreSQL repository for hashed refresh-token sessions and user join metadata.
+ * Accepts either a pg.Pool or pg.PoolClient so revocation & rotation participate in transactions.
  *
  * @param {import('pg').Pool | import('pg').PoolClient} db
  */
@@ -27,28 +48,28 @@ export function createSessionRepository(db) {
 
   async function findSessionWithUserByTokenHash(tokenHash) {
     const { rows } = await db.query(
-      `SELECT
-         s.id AS session_id,
-         s.user_id AS user_id,
-         s.auth_method AS auth_method,
-         s.reauth_expires_at AS reauth_expires_at,
-         s.expires_at AS expires_at,
-         s.created_at AS session_created_at,
-         u.id AS id,
-         u.name AS name,
-         u.email AS email,
-         (u.password_hash IS NOT NULL) AS has_password,
-         u.google_id AS google_id,
-         u.profile_image AS profile_image,
-         u.auth_provider AS auth_provider,
-         u.email_verified AS email_verified,
-         u.created_at AS user_created_at,
-         u.updated_at AS user_updated_at
-       FROM sessions s
-       INNER JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = $1
-       LIMIT 1`,
+      `${SESSION_USER_JOIN_SELECT} WHERE s.token_hash = $1 LIMIT 1`,
       [tokenHash]
+    );
+    return rows[0] || null;
+  }
+
+  async function findSessionWithUserById(sessionId) {
+    const { rows } = await db.query(
+      `${SESSION_USER_JOIN_SELECT} WHERE s.id = $1 LIMIT 1`,
+      [sessionId]
+    );
+    return rows[0] || null;
+  }
+
+  async function rotateRefreshToken(sessionId, { tokenHash, expiresAt }) {
+    const { rows } = await db.query(
+      `UPDATE sessions
+       SET token_hash = $2,
+           expires_at = $3
+       WHERE id = $1
+       RETURNING id, user_id, auth_method, reauth_expires_at, expires_at, created_at`,
+      [sessionId, tokenHash, expiresAt]
     );
     return rows[0] || null;
   }
@@ -103,6 +124,8 @@ export function createSessionRepository(db) {
   return {
     createSession,
     findSessionWithUserByTokenHash,
+    findSessionWithUserById,
+    rotateRefreshToken,
     deleteById,
     deleteByTokenHash,
     deleteByUserId,

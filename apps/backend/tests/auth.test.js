@@ -192,20 +192,43 @@ describe('Authentication API, sessions, security protections, and static UI serv
     assert.equal(prot.status, 200);
     assert.equal(prot.json.user.email, 'auth@example.com');
 
-    // Tampered session token must fail
-    const realCookie = client.getCookie(serverCtx.config.cookieName);
-    client.setCookie(serverCtx.config.cookieName, `${realCookie}_tampered`);
+    // Tampered JWT access token and missing Bearer header must fail
+    const realJwt = client.getAccessToken();
+    const realRefreshCookie = client.getCookie(serverCtx.config.cookieName);
+    assert.equal(typeof realJwt, 'string');
+    assert.equal(login.json.expiresIn, 900);
+    assert.ok(realRefreshCookie);
+
+    const cookieOnlyFail = await client.request('GET', '/api/auth/me', { skipAuth: true });
+    assert.equal(cookieOnlyFail.status, 401);
+
+    client.setAccessToken(`${realJwt}tamper`);
     const tampered = await client.request('GET', '/api/auth/me');
     assert.equal(tampered.status, 401);
 
-    // Restore valid session and test logout invalidation
-    client.setCookie(serverCtx.config.cookieName, realCookie);
+    // Refresh token rotation issues a new JWT and rejects replay of the prior refresh token
+    const refreshed = await client.request('POST', '/api/auth/refresh');
+    assert.equal(refreshed.status, 200);
+    assert.equal(typeof refreshed.json.accessToken, 'string');
+    assert.equal(refreshed.json.expiresIn, 900);
+    const rotatedJwt = client.getAccessToken();
+    const rotatedRefreshCookie = client.getCookie(serverCtx.config.cookieName);
+    assert.notEqual(rotatedRefreshCookie, realRefreshCookie);
+
+    const replayClient = createHttpTestClient(baseUrl);
+    replayClient.setCookie(serverCtx.config.cookieName, realRefreshCookie);
+    assert.equal((await replayClient.request('POST', '/api/auth/refresh')).status, 401);
+
+    // Restore active JWT & refresh token and verify logout invalidates both
+    client.setAccessToken(rotatedJwt);
+    client.setCookie(serverCtx.config.cookieName, rotatedRefreshCookie);
     const logout = await client.request('POST', '/api/auth/logout');
     assert.equal(logout.status, 200);
 
-    client.setCookie(serverCtx.config.cookieName, realCookie);
-    const afterLogout = await client.request('GET', '/api/auth/me');
-    assert.equal(afterLogout.status, 401);
+    client.setAccessToken(rotatedJwt);
+    client.setCookie(serverCtx.config.cookieName, rotatedRefreshCookie);
+    assert.equal((await client.request('GET', '/api/auth/me')).status, 401);
+    assert.equal((await client.request('POST', '/api/auth/refresh')).status, 401);
   });
 
   it('enforces CSRF Origin, Sec-Fetch-Site, and Content-Type checks on API mutations', async () => {
